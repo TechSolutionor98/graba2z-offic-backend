@@ -9,6 +9,8 @@ import { sendVerificationEmail, sendAccountDeletionEmail, sendGuestAccountCreate
 import { sendResetPasswordEmail } from "../utils/emailService.js"
 import crypto from "crypto"
 import { attachReferralOnSignup } from "../utils/referral.js"
+import { normalizePhone, maskPhone, DIAL_CODES, DEFAULT_DIAL_CODE } from "../utils/phone.js"
+import { sendPhoneVerificationCode, whatsappIsConfigured, WhatsAppError } from "../utils/whatsappService.js"
 
 const router = express.Router()
 
@@ -29,6 +31,20 @@ const normalizeRegistrationPlatform = (value) => {
 // collection in the first place.
 const normalizeEmail = (value) => String(value || "").trim().toLowerCase()
 
+// How often a WhatsApp code may be asked for. The gateway itself only releases
+// one message a minute, so a shorter gap would just build a queue the customer
+// cannot see; five a day is enough for a genuine mistyped number and far too
+// few to be worth using as a way to pester somebody.
+const PHONE_CODE_COOLDOWN_MS = 60 * 1000
+const PHONE_CODE_MAX_SENDS_PER_DAY = 5
+const PHONE_CODE_WINDOW_MS = 24 * 60 * 60 * 1000
+const PHONE_CODE_MAX_ATTEMPTS = 5
+
+// The dial code to assume when somebody types a local number ("0501234567").
+// Taken from the country they are browsing under; a number that already carries
+// its own country code is unaffected either way.
+const dialCodeFor = (country) => DIAL_CODES[String(country || "").trim().toLowerCase()] || DEFAULT_DIAL_CODE
+
 // A six-digit code and the ten minutes it is good for, matching
 // userModel's generateEmailVerificationCode so both paths behave the same.
 const newVerificationCode = () => ({
@@ -42,7 +58,8 @@ const newVerificationCode = () => ({
 router.post(
   "/register",
   asyncHandler(async (req, res) => {
-    const { name, email, password, registrationSource, registrationPlatform, referralCode } = req.body
+    const { name, email, password, phone, country, registrationSource, registrationPlatform, referralCode } =
+      req.body
 
     const normalizedEmail = normalizeEmail(email)
     if (!normalizedEmail || !password || !String(name || "").trim()) {
@@ -73,6 +90,28 @@ router.post(
       registrationPlatform || req.headers["x-client-platform"] || req.headers["x-device-platform"],
     )
 
+    // The number is validated when it is given, but not demanded here.
+    //
+    // The website's own sign-up form requires it, so every normal registration
+    // carries one. Making it mandatory server-side as well would buy nothing
+    // and would break any client that does not send it yet -- the mobile app
+    // has no phone field, and a request that omits `registrationSource` is
+    // read as "web", so such a client would fail on the very first call. An
+    // account that somehow arrives without a number simply skips the WhatsApp
+    // step and can prove a number later.
+    //
+    // To make it compulsory once every client sends one, add here:
+    //   if (!phone) { res.status(400); throw new Error("WhatsApp number is required") }
+    let normalizedPhone = ""
+    if (phone) {
+      const parsed = normalizePhone(phone, dialCodeFor(country || req.headers["x-country"]))
+      if (!parsed.ok) {
+        res.status(400)
+        throw new Error(parsed.error)
+      }
+      normalizedPhone = parsed.phone
+    }
+
     const { code, expires } = newVerificationCode()
 
     // Nothing is written to the users collection here. The account is held as a
@@ -85,6 +124,7 @@ router.post(
           email: normalizedEmail,
           name: String(name).trim(),
           passwordHash: await bcrypt.hash(password, await bcrypt.genSalt(10)),
+          phone: normalizedPhone,
           verificationCode: code,
           verificationExpires: expires,
           registrationSource: resolvedSource,
@@ -161,6 +201,10 @@ router.post(
         email: pending.email,
         password: crypto.randomBytes(24).toString("hex"),
         isEmailVerified: true,
+        // Carried over so the customer does not type it again. Unproved until
+        // they answer the WhatsApp code, which is the next step of signup.
+        phone: pending.phone || "",
+        isPhoneVerified: false,
         registrationSource: pending.registrationSource,
         registrationPlatform: pending.registrationPlatform,
         appRegisteredAt: pending.registrationSource === "app" ? new Date() : null,
@@ -183,6 +227,11 @@ router.post(
         email: user.email,
         isAdmin: user.isAdmin,
         isEmailVerified: true,
+        // The client reads these to decide whether to send the customer on to
+        // the WhatsApp step or straight to where they were going.
+        phone: user.phone || "",
+        isPhoneVerified: false,
+        requiresPhoneVerification: Boolean(user.phone),
         mustChangePassword: false,
         registrationSource: user.registrationSource,
         registrationPlatform: user.registrationPlatform,
@@ -293,6 +342,226 @@ router.post(
       res.status(500)
       throw new Error("Failed to send verification email")
     }
+  }),
+)
+
+// @desc    Send a WhatsApp verification code to the signed-in user's number
+// @route   POST /api/users/send-phone-code
+// @access  Private
+//
+// Deliberately behind `protect`. The code proves a number belongs to the person
+// holding the account, so there has to be an account; and an open endpoint that
+// sends WhatsApp messages to any number given to it is a gift to anyone who
+// wants to use our gateway to pester strangers.
+//
+// Note on writes: every change here goes through `updateOne`, never
+// `user.save()`. The model's pre-save hook re-hashes `password`, so saving a
+// loaded user document is not safe on this codebase -- see the same warning in
+// the verify-email route above.
+router.post(
+  "/send-phone-code",
+  protect,
+  asyncHandler(async (req, res) => {
+    if (!whatsappIsConfigured()) {
+      res.status(503)
+      throw new Error("WhatsApp verification is not configured. Please contact support.")
+    }
+
+    const user = await User.findById(req.user._id)
+    if (!user) {
+      res.status(404)
+      throw new Error("User not found")
+    }
+
+    const now = Date.now()
+    const changes = {}
+    let phone = user.phone || ""
+
+    // A number may be supplied either because the account has none yet, or
+    // because the customer mistyped it and is correcting it on the code screen.
+    if (req.body.phone) {
+      const parsed = normalizePhone(req.body.phone, dialCodeFor(req.body.country || req.headers["x-country"]))
+      if (!parsed.ok) {
+        res.status(400)
+        throw new Error(parsed.error)
+      }
+      if (parsed.phone !== phone) {
+        // A different number is a different claim. Anything proved about the
+        // old one no longer applies, and the daily allowance starts again --
+        // otherwise a genuine typo could leave someone unable to verify at all.
+        phone = parsed.phone
+        Object.assign(changes, {
+          phone,
+          isPhoneVerified: false,
+          phoneVerifiedAt: null,
+          phoneVerificationSendCount: 0,
+          phoneVerificationWindowStart: null,
+          phoneVerificationLastSentAt: null,
+        })
+        user.phoneVerificationSendCount = 0
+        user.phoneVerificationWindowStart = null
+        user.phoneVerificationLastSentAt = null
+        user.isPhoneVerified = false
+      }
+    }
+
+    if (!phone) {
+      res.status(400)
+      throw new Error("Add a WhatsApp number first")
+    }
+    if (user.isPhoneVerified) {
+      res.status(400)
+      throw new Error("This number is already verified")
+    }
+
+    // The 24-hour allowance, rolled forward rather than reset on a schedule, so
+    // it cannot be dodged by waiting for midnight.
+    const windowStart = user.phoneVerificationWindowStart ? user.phoneVerificationWindowStart.getTime() : 0
+    let sendCount = user.phoneVerificationSendCount || 0
+    if (!windowStart || now - windowStart > PHONE_CODE_WINDOW_MS) {
+      sendCount = 0
+      changes.phoneVerificationWindowStart = new Date(now)
+    }
+    if (sendCount >= PHONE_CODE_MAX_SENDS_PER_DAY) {
+      res.status(429)
+      throw new Error("Too many codes requested for this number today. Please try again tomorrow.")
+    }
+
+    const lastSentAt = user.phoneVerificationLastSentAt ? user.phoneVerificationLastSentAt.getTime() : 0
+    const sinceLast = now - lastSentAt
+    if (lastSentAt && sinceLast < PHONE_CODE_COOLDOWN_MS) {
+      const retryAfter = Math.ceil((PHONE_CODE_COOLDOWN_MS - sinceLast) / 1000)
+      res.status(429)
+      res.set("Retry-After", String(retryAfter))
+      throw new Error(`Please wait ${retryAfter} seconds before asking for another code`)
+    }
+
+    const code = user.generatePhoneVerificationCode()
+
+    // Written before the message leaves, so a code that does arrive is always
+    // one we will accept. The cooldown is rolled back below if the send fails,
+    // so a gateway outage does not also cost the customer a minute's wait.
+    await User.updateOne(
+      { _id: user._id },
+      {
+        $set: {
+          ...changes,
+          phoneVerificationCode: code,
+          phoneVerificationExpires: user.phoneVerificationExpires,
+          phoneVerificationAttempts: 0,
+          phoneVerificationSendCount: sendCount + 1,
+          phoneVerificationLastSentAt: new Date(now),
+        },
+      },
+    )
+
+    try {
+      const result = await sendPhoneVerificationCode({ to: phone, code, name: user.name })
+      return res.json({
+        message: result.queued
+          ? "Code is on its way to your WhatsApp. It may take up to a minute."
+          : "Verification code sent to your WhatsApp",
+        phone: maskPhone(phone),
+        // 202 from the gateway means the message is behind its per-minute
+        // sending limit. Saying "sent" there would have the customer staring at
+        // a phone that has not buzzed yet and typing nothing.
+        queued: result.queued,
+        estimatedSendAt: result.estimatedSendAt,
+        sendsLeft: PHONE_CODE_MAX_SENDS_PER_DAY - (sendCount + 1),
+        cooldownSeconds: PHONE_CODE_COOLDOWN_MS / 1000,
+      })
+    } catch (err) {
+      // Give the attempt back. The customer did nothing wrong and should not be
+      // made to wait out a cooldown for a message that never left the building.
+      await User.updateOne(
+        { _id: user._id },
+        {
+          $set: {
+            phoneVerificationSendCount: sendCount,
+            phoneVerificationLastSentAt: user.phoneVerificationLastSentAt || null,
+          },
+        },
+      )
+
+      console.error("[phone-verify] send failed:", err.code || err.name, err.message)
+      if (err instanceof WhatsAppError) {
+        // Pass the gateway's own verdict through. A bad number is a 400 the
+        // customer can fix; a dead gateway is a 502 they can only wait out.
+        res.status(err.status >= 400 && err.status < 600 ? err.status : 502)
+        throw new Error(err.customerMessage)
+      }
+      res.status(502)
+      throw new Error("We couldn't send the WhatsApp code. Please try again.")
+    }
+  }),
+)
+
+// @desc    Verify the WhatsApp code and mark the number proved
+// @route   POST /api/users/verify-phone
+// @access  Private
+router.post(
+  "/verify-phone",
+  protect,
+  asyncHandler(async (req, res) => {
+    const { code } = req.body
+    if (!String(code || "").trim()) {
+      res.status(400)
+      throw new Error("Enter the 6-digit code")
+    }
+
+    const user = await User.findById(req.user._id)
+    if (!user) {
+      res.status(404)
+      throw new Error("User not found")
+    }
+    if (user.isPhoneVerified) {
+      return res.json({
+        message: "Number already verified",
+        isPhoneVerified: true,
+        phone: maskPhone(user.phone),
+      })
+    }
+
+    const result = user.verifyPhoneCode(code, { maxAttempts: PHONE_CODE_MAX_ATTEMPTS })
+
+    if (!result.ok) {
+      // A wrong guess is recorded whether or not the customer tries again, so
+      // the limit cannot be sidestepped by abandoning the request.
+      if (result.reason === "mismatch") {
+        await User.updateOne(
+          { _id: user._id },
+          { $set: { phoneVerificationAttempts: user.phoneVerificationAttempts } },
+        )
+      }
+
+      res.status(400)
+      if (result.reason === "expired") throw new Error("That code has expired. Ask for a new one.")
+      if (result.reason === "no_code") throw new Error("No code outstanding. Ask for a new one.")
+      if (result.reason === "too_many_attempts") {
+        throw new Error("Too many wrong codes. Ask for a new one.")
+      }
+      throw new Error(
+        result.attemptsLeft > 0
+          ? `Incorrect code. ${result.attemptsLeft} ${result.attemptsLeft === 1 ? "try" : "tries"} left.`
+          : "Incorrect code. Ask for a new one.",
+      )
+    }
+
+    // `$unset` rather than setting empty strings: a spent code should leave no
+    // trace, and an absent field is what `verifyPhoneCode` reads as "no code".
+    await User.updateOne(
+      { _id: user._id },
+      {
+        $set: { isPhoneVerified: true, phoneVerifiedAt: new Date(), phoneVerificationAttempts: 0 },
+        $unset: { phoneVerificationCode: "", phoneVerificationExpires: "" },
+      },
+    )
+
+    return res.json({
+      message: "WhatsApp number verified",
+      isPhoneVerified: true,
+      phone: maskPhone(user.phone),
+    })
   }),
 )
 

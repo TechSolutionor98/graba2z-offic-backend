@@ -92,6 +92,50 @@ const userSchema = mongoose.Schema(
     phone: {
       type: String,
     },
+
+    // --- WhatsApp number verification ------------------------------------
+    // The number is proved the same way the email address is: a six-digit code
+    // the customer has to read off their own phone. Kept on the User rather
+    // than on the pending signup because a number can also be changed, and
+    // re-proved, long after the account exists.
+    isPhoneVerified: {
+      type: Boolean,
+      default: false,
+    },
+    phoneVerifiedAt: {
+      type: Date,
+      default: null,
+    },
+    phoneVerificationCode: {
+      type: String,
+    },
+    phoneVerificationExpires: {
+      type: Date,
+    },
+    // Wrong guesses against the code currently outstanding. Six digits is a
+    // million combinations, but the code lives for ten minutes and an attacker
+    // only needs to be lucky once, so it is burned after a few misses instead
+    // of being left standing for the full window.
+    phoneVerificationAttempts: {
+      type: Number,
+      default: 0,
+    },
+    // Codes sent in the current 24-hour window, and when the last one went.
+    // Without these one account could be used to send WhatsApp messages at
+    // somebody else's phone over and over: it costs us and it harasses them.
+    phoneVerificationSendCount: {
+      type: Number,
+      default: 0,
+    },
+    phoneVerificationLastSentAt: {
+      type: Date,
+      default: null,
+    },
+    phoneVerificationWindowStart: {
+      type: Date,
+      default: null,
+    },
+
     address: {
       street: String,
       city: String,
@@ -247,6 +291,42 @@ userSchema.methods.verifyEmailCode = function (code) {
 
   // Check if code matches
   return this.emailVerificationCode === code
+}
+
+// Method to generate a WhatsApp verification code. Mirrors the email one above
+// so both flows behave identically: six digits, good for ten minutes.
+userSchema.methods.generatePhoneVerificationCode = function () {
+  const code = Math.floor(100000 + Math.random() * 900000).toString()
+
+  this.phoneVerificationCode = code
+  this.phoneVerificationExpires = new Date(Date.now() + 10 * 60 * 1000)
+  // A new code starts a fresh set of guesses. Carrying the old count over would
+  // mean a customer who mistyped twice gets fewer tries at a code they have
+  // only just received.
+  this.phoneVerificationAttempts = 0
+
+  return code
+}
+
+// Returns why it failed rather than a bare false, because the three cases need
+// three different things said to the customer: ask for a new code, wait, or
+// just try typing it again.
+userSchema.methods.verifyPhoneCode = function (code, { maxAttempts = 5 } = {}) {
+  if (!this.phoneVerificationCode || !this.phoneVerificationExpires) {
+    return { ok: false, reason: "no_code" }
+  }
+  if (new Date() > this.phoneVerificationExpires) {
+    return { ok: false, reason: "expired" }
+  }
+  if (this.phoneVerificationAttempts >= maxAttempts) {
+    return { ok: false, reason: "too_many_attempts" }
+  }
+  if (this.phoneVerificationCode !== String(code).trim()) {
+    this.phoneVerificationAttempts += 1
+    const attemptsLeft = Math.max(0, maxAttempts - this.phoneVerificationAttempts)
+    return { ok: false, reason: "mismatch", attemptsLeft }
+  }
+  return { ok: true }
 }
 
 // Method to generate password reset token

@@ -40,6 +40,14 @@ const pendingRegistrationSchema = mongoose.Schema(
       type: String,
       required: true,
     },
+    // Collected at sign-up and carried onto the account, so the customer does
+    // not type their number twice. Stored in international form ("971501234567")
+    // by utils/phone.js -- never as the customer typed it, or the WhatsApp
+    // gateway would reject half of them.
+    phone: {
+      type: String,
+      default: "",
+    },
     verificationCode: {
       type: String,
       required: true,
