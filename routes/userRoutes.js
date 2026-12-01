@@ -665,6 +665,10 @@ router.post(
         // Drives the "choose your own password" prompt for an account an admin
         // opened on the customer's behalf.
         mustChangePassword: Boolean(user.mustChangePassword),
+        // Carried so the account area can prompt an older customer to prove
+        // their number without waiting for a separate profile fetch.
+        phone: user.phone || "",
+        isPhoneVerified: Boolean(user.isPhoneVerified),
         registrationSource: user.registrationSource,
         registrationPlatform: user.registrationPlatform,
         token: generateToken(user._id),
@@ -787,6 +791,8 @@ router.get(
         isEmailVerified: user.isEmailVerified,
         mustChangePassword: Boolean(user.mustChangePassword),
         phone: user.phone,
+        isPhoneVerified: Boolean(user.isPhoneVerified),
+        phoneVerifiedAt: user.phoneVerifiedAt || null,
         address: user.address,
         addresses: user.addresses || [],
         dateOfBirth: user.dateOfBirth,
@@ -854,7 +860,31 @@ router.put(
     if (user) {
       user.name = req.body.name || user.name
       user.email = req.body.email || user.email
-      user.phone = req.body.phone || user.phone
+
+      // Changing the number drops the proof that came with the old one.
+      // Without this, somebody could verify a number they control, then edit
+      // their profile to any other number and keep the verified badge on it.
+      if (req.body.phone) {
+        const parsed = normalizePhone(req.body.phone, dialCodeFor(req.body.country || req.headers["x-country"]))
+        if (!parsed.ok) {
+          res.status(400)
+          throw new Error(parsed.error)
+        }
+        if (parsed.phone !== user.phone) {
+          user.phone = parsed.phone
+          user.isPhoneVerified = false
+          user.phoneVerifiedAt = null
+          user.phoneVerificationCode = undefined
+          user.phoneVerificationExpires = undefined
+          user.phoneVerificationAttempts = 0
+          // A different number gets its own daily allowance; otherwise a
+          // corrected typo could leave somebody unable to verify at all.
+          user.phoneVerificationSendCount = 0
+          user.phoneVerificationWindowStart = null
+          user.phoneVerificationLastSentAt = null
+        }
+      }
+
       user.address = req.body.address || user.address
       user.dateOfBirth = req.body.dateOfBirth || user.dateOfBirth
       user.gender = req.body.gender || user.gender
@@ -883,6 +913,8 @@ router.put(
         isAdmin: updatedUser.isAdmin,
         isEmailVerified: updatedUser.isEmailVerified,
         phone: updatedUser.phone,
+        isPhoneVerified: Boolean(updatedUser.isPhoneVerified),
+        phoneVerifiedAt: updatedUser.phoneVerifiedAt || null,
         address: updatedUser.address,
         addresses: updatedUser.addresses || [],
         dateOfBirth: updatedUser.dateOfBirth,
