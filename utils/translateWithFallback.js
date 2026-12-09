@@ -1,10 +1,7 @@
-import axios from "axios"
-
-// The self-hosted Helsinki-NLP model. It is tried first because it is ours: no
-// rate limit, no third party, and it is tuned on our own product wording.
-const PRIMARY_TRANSLATION_URL =
-  process.env.TRANSLATION_PRIMARY_URL || "https://langaimodel.grabatoz.ae/api/translate/en-ar"
-const PRIMARY_TRANSLATION_TIMEOUT_MS = Number(process.env.TRANSLATION_TIMEOUT_MS || 4000)
+// Bing is the translator. The self-hosted Helsinki-NLP model that used to be
+// tried first is gone: its host (langaimodel.grabatoz.ae) has no DNS record, so
+// every string paid for a failed lookup and a log line before reaching Bing
+// anyway. Git history has the old primary path if the model ever comes back.
 const BING_TRANSLATION_TIMEOUT_MS = Number(process.env.BING_TRANSLATION_TIMEOUT_MS || 5000)
 // The first call to Bing in a process is not a translation, it is a handshake:
 // the library fetches the translator page and its session token before it can
@@ -14,7 +11,6 @@ const BING_TRANSLATION_TIMEOUT_MS = Number(process.env.BING_TRANSLATION_TIMEOUT_
 // the next request started another cold handshake and timed out again.
 const BING_WARMUP_TIMEOUT_MS = Number(process.env.BING_WARMUP_TIMEOUT_MS || 25000)
 const BING_TRANSLATION_COOLDOWN_MS = Number(process.env.BING_TRANSLATION_COOLDOWN_MS || 300000)
-const ENABLE_PRIMARY_TRANSLATION = process.env.ENABLE_PRIMARY_TRANSLATION !== "false"
 const ENABLE_BING_TRANSLATION_FALLBACK = process.env.ENABLE_BING_TRANSLATION_FALLBACK !== "false"
 
 // Bing refuses anything longer than ~1000 characters. Sending it anyway costs a
@@ -53,12 +49,8 @@ const loadBingTranslate = async () => {
   return cachedBingTranslate
 }
 
-/** The primary service exposes one path per direction; we only ever store the en-ar one. */
-const primaryUrlFor = (to) =>
-  to === "ar" ? PRIMARY_TRANSLATION_URL : PRIMARY_TRANSLATION_URL.replace("/en-ar", "/ar-en")
-
 /**
- * Translate one string, preferring our own model and falling back to Bing.
+ * Translate one string with Bing.
  *
  * Returns "" when neither could do it. Callers must treat that as "no
  * translation", never as an empty translation -- writing "" or the English back
@@ -69,22 +61,6 @@ const primaryUrlFor = (to) =>
 export const translateText = async (text, to = "ar") => {
   const normalizedText = typeof text === "string" ? text.trim() : ""
   if (!normalizedText) return ""
-
-  if (ENABLE_PRIMARY_TRANSLATION) {
-    try {
-      const response = await axios.post(
-        primaryUrlFor(to),
-        { text: normalizedText },
-        { timeout: PRIMARY_TRANSLATION_TIMEOUT_MS },
-      )
-      const translated = response?.data?.translation
-      if (typeof translated === "string" && translated.trim()) {
-        return translated.trim()
-      }
-    } catch (error) {
-      console.error("Primary translation failed, trying Bing fallback:", error.message)
-    }
-  }
 
   if (!ENABLE_BING_TRANSLATION_FALLBACK) return ""
   // Bing has just failed in a way that suggests it will keep failing (blocked,
