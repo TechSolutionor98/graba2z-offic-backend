@@ -117,7 +117,18 @@ const blogSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
-    schema: {
+    // The JSON-LD the author pastes in. Stored as `schemaMarkup`, never
+    // `schema`: a Mongoose document already has a `schema` property -- its own
+    // Schema -- and defining a path by that name replaces it with this string.
+    // Mongoose then breaks in places that have nothing to do with this field,
+    // the loudest being that saving a blog with no tags threw
+    // "doc.schema.indexedPaths is not a function", because casting an empty
+    // array asks the document for its schema. insertMany and the array helpers
+    // read doc.schema too.
+    //
+    // The API still calls it `schema` in both directions -- see the toJSON
+    // transform below and the routes -- so nothing outside this file changed.
+    schemaMarkup: {
       type: String,
       default: "",
     },
@@ -141,6 +152,23 @@ const blogSchema = new mongoose.Schema(
   },
   {
     timestamps: true,
+    // Put `schemaMarkup` back out as `schema`, so the admin form and the blog
+    // page keep the field name they have always sent and read. The rename is a
+    // storage detail; it stops at the edge of this model.
+    toJSON: {
+      transform(doc, ret) {
+        ret.schema = ret.schemaMarkup ?? ""
+        delete ret.schemaMarkup
+        return ret
+      },
+    },
+    toObject: {
+      transform(doc, ret) {
+        ret.schema = ret.schemaMarkup ?? ""
+        delete ret.schemaMarkup
+        return ret
+      },
+    },
   },
 )
 

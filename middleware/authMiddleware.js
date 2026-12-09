@@ -1,5 +1,6 @@
 import jwt from "jsonwebtoken"
 import User from "../models/userModel.js"
+import { permissionForPath } from "../config/adminModuleScopes.js"
 
 // Protect routes
 export const protect = async (req, res, next) => {
@@ -53,18 +54,38 @@ export const protect = async (req, res, next) => {
 }
 
 // Admin middleware
+//
+// Every admin endpoint passes through here, so this is also where a limited
+// admin is held to the sections they were actually given. Doing it at the one
+// choke point rather than per route is deliberate: the permission list has been
+// on the user record for a long time while the endpoints ignored it, and the
+// only thing standing between a blog editor and the order list was a sidebar
+// that reads its permissions from localStorage -- which the same person can
+// edit. See config/adminModuleScopes.js for the path-to-permission table.
 export const admin = (req, res, next) => {
   try {
-    console.log("👑 Admin check for user:", req.user?.email)
-    console.log("👑 User isAdmin:", req.user?.isAdmin, "isSuperAdmin:", req.user?.isSuperAdmin)
-
-    if (req.user && (req.user.isAdmin === true || req.user.isSuperAdmin === true)) {
-      console.log("✅ Admin access granted")
-      next()
-    } else {
-      console.log("❌ Admin access denied - not an admin user")
-      res.status(403).json({ message: "Access denied - Admin privileges required" })
+    if (!req.user || (req.user.isAdmin !== true && req.user.isSuperAdmin !== true)) {
+      console.log("❌ Admin access denied - not an admin user:", req.user?.email)
+      return res.status(403).json({ message: "Access denied - Admin privileges required" })
     }
+
+    if (req.user.isSuperAdmin === true || req.user.adminPermissions?.fullAccess === true) {
+      return next()
+    }
+
+    const required = permissionForPath(req.originalUrl)
+
+    // Not a restricted area: the shared tools every section needs, such as
+    // uploading an image for a blog post.
+    if (!required) return next()
+
+    if (req.user.adminPermissions?.[required] === true) return next()
+
+    console.log(`❌ Permission denied for ${req.user.email} - missing: ${required} (${req.originalUrl})`)
+    return res.status(403).json({
+      message: "Access denied - You don't have permission to access this resource",
+      requiredPermission: required,
+    })
   } catch (error) {
     console.error("❌ Admin check error:", error)
     res.status(500).json({ message: "Server error in admin verification" })

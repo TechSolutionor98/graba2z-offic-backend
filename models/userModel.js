@@ -370,12 +370,17 @@ userSchema.methods.verifyDeleteAccountCode = function (code) {
 
 // Encrypt password before saving
 userSchema.pre("save", async function (next) {
+  // `return`, not a bare next(). Without it the hook carried on and hashed the
+  // password again on EVERY save -- so saving a user for any other reason
+  // (changing their permissions, a loyalty tier, a referral count) silently
+  // re-hashed the stored hash and locked them out of their own account.
   if (!this.isModified("password")) {
-    next()
+    return next()
   }
 
   const salt = await bcrypt.genSalt(10)
   this.password = await bcrypt.hash(this.password, salt)
+  next()
 })
 
 const User = mongoose.model("User", userSchema)

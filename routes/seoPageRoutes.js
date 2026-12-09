@@ -216,7 +216,10 @@ const ENTITY_CONFIG = {
       keywords: "",
       canonicalUrl: "",
       robots: "",
-      customSchema: doc.schema || "",
+      // schemaMarkup, not schema: on a Mongoose document `schema` is the
+      // document's own Schema object, which is why the blog model stopped
+      // using that name. See models/blogModel.js.
+      customSchema: doc.schemaMarkup || "",
       ogTitle: "",
       ogDescription: "",
       ogImage: "",
@@ -225,7 +228,7 @@ const ENTITY_CONFIG = {
     writeSeo: (doc, payload) => {
       if (payload.title !== undefined) doc.metaTitle = payload.title
       if (payload.description !== undefined) doc.metaDescription = payload.description
-      if (payload.customSchema !== undefined) doc.schema = payload.customSchema
+      if (payload.customSchema !== undefined) doc.schemaMarkup = payload.customSchema
     },
   },
   "blog-category": {

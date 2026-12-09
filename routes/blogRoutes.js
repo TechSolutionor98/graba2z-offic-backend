@@ -355,7 +355,8 @@ router.post(
       description,
       metaTitle,
       metaDescription,
-      schema,
+      // The request still calls it `schema`; the column is `schemaMarkup`.
+      schemaMarkup: schema,
       tags: toTagArray(tags),
     }
 
@@ -467,7 +468,8 @@ router.put(
     blog.description = description ?? blog.description
     blog.metaTitle = metaTitle ?? blog.metaTitle
     blog.metaDescription = metaDescription ?? blog.metaDescription
-    blog.schema = schema !== undefined ? schema : blog.schema
+    // Never `blog.schema = ...`: that is the document's own Schema object.
+    if (schema !== undefined) blog.schemaMarkup = schema
     blog.tags = tags !== undefined ? toTagArray(tags) : blog.tags
 
     if (shouldAutoTranslateArabic(autoTranslateArabic)) {

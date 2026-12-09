@@ -93,6 +93,7 @@ import reportsRoutes from "./routes/reportsRoutes.js"
 import homepageRoutes from "./routes/homepageRoutes.js"
 import seoPageRoutes from "./routes/seoPageRoutes.js"
 import staticPageTranslationRoutes from "./routes/staticPageTranslationRoutes.js"
+import translateRoutes from "./routes/translateRoutes.js"
 import arabicConversionRoutes from "./routes/arabicConversionRoutes.js"
 import productPaymentMethodRoutes from "./routes/productPaymentMethodRoutes.js"
 import countryPaymentMethodRoutes from "./routes/countryPaymentMethodRoutes.js"
@@ -321,6 +322,9 @@ app.use("/api/cache", cacheRoutes)
 app.use("/api/custom-slider-items", customSliderItemRoutes)
 app.use("/api/seo-pages", seoPageRoutes)
 app.use("/api/static-page-translations", staticPageTranslationRoutes)
+// Live translation for the storefront, with the Bing fallback behind it. See
+// routes/translateRoutes.js for why the browser no longer calls the model directly.
+app.use("/api/translate", translateRoutes)
 app.use("/api/admin/arabic-conversion", arabicConversionRoutes)
 app.use("/api/product-payment-methods", productPaymentMethodRoutes)
 app.use("/api/country-payment-methods", countryPaymentMethodRoutes)
