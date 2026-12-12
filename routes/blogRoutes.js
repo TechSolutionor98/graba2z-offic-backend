@@ -13,11 +13,26 @@ import {
   buildBlogArabicPayload,
   shouldAutoTranslateArabic,
   toTagArray,
+  translatePlainTextToArabic,
+  translateTagListToArabic,
 } from "../utils/blogArabicTranslation.js"
 
 const router = express.Router()
 
 const toBool = (value) => String(value).toLowerCase() === "true"
+
+const BLOG_STATUSES = ["draft", "published", "archived"]
+
+// Upper bound on one bulk request. The admin list selects a page at a time, so
+// this is only a guard against a runaway request.
+const BULK_LIMIT = 200
+
+// The unique, well-formed ids out of whatever the client sent.
+const parseBulkIds = (rawIds) => {
+  if (!Array.isArray(rawIds)) return []
+  const ids = rawIds.map((id) => String(id)).filter((id) => mongoose.Types.ObjectId.isValid(id))
+  return [...new Set(ids)]
+}
 
 const stripHtml = (html = "") =>
   String(html)
@@ -550,6 +565,262 @@ router.patch(
     }
 
     res.json(blog)
+  }),
+)
+
+// @desc    Change the status of several blogs at once
+// @route   POST /api/blogs/bulk-status
+// @access  Private/Admin
+router.post(
+  "/bulk-status",
+  protect,
+  admin,
+  asyncHandler(async (req, res) => {
+    const ids = parseBulkIds(req.body?.ids)
+    const { status } = req.body || {}
+
+    if (ids.length === 0) {
+      res.status(400)
+      throw new Error("Select at least one blog")
+    }
+    if (ids.length > BULK_LIMIT) {
+      res.status(400)
+      throw new Error(`You can update at most ${BULK_LIMIT} blogs at a time`)
+    }
+    if (!BLOG_STATUSES.includes(status)) {
+      res.status(400)
+      throw new Error("Invalid blog status")
+    }
+
+    // Only the blogs that are not already in the requested status are touched,
+    // so the count reported back is the number that actually changed.
+    const targets = await Blog.find({ _id: { $in: ids }, status: { $ne: status } }).select("title slug status")
+
+    if (targets.length > 0) {
+      await Blog.updateMany({ _id: { $in: targets.map((blog) => blog._id) } }, { $set: { status } })
+
+      if (status === "published") {
+        targets.forEach((blog) => {
+          submitBlog({ slug: blog.slug, status }, "update", req.user?._id).catch((err) =>
+            console.error("IndexNow error:", err),
+          )
+        })
+      }
+
+      if (req.user) {
+        await logActivity({
+          user: req.user,
+          action: "STATUS_CHANGE",
+          module: "BLOGS",
+          description: `Bulk changed ${targets.length} blog(s) to ${status}`,
+          newData: { status, blogs: targets.map((blog) => ({ id: blog._id.toString(), title: blog.title })) },
+          req,
+        })
+      }
+
+      await invalidateCache(["blogs", "blogCategories", "blogTopics", "blogBrands"])
+    }
+
+    res.json({
+      message: `${targets.length} blog(s) set to ${status}`,
+      updated: targets.length,
+      unchanged: ids.length - targets.length,
+    })
+  }),
+)
+
+// @desc    Delete several blogs at once
+// @route   POST /api/blogs/bulk-delete
+// @access  Private/Admin
+router.post(
+  "/bulk-delete",
+  protect,
+  admin,
+  asyncHandler(async (req, res) => {
+    const ids = parseBulkIds(req.body?.ids)
+
+    if (ids.length === 0) {
+      res.status(400)
+      throw new Error("Select at least one blog")
+    }
+    if (ids.length > BULK_LIMIT) {
+      res.status(400)
+      throw new Error(`You can delete at most ${BULK_LIMIT} blogs at a time`)
+    }
+
+    const targets = await Blog.find({ _id: { $in: ids } }).select("title slug status")
+
+    if (targets.length > 0) {
+      await Blog.deleteMany({ _id: { $in: targets.map((blog) => blog._id) } })
+
+      targets.forEach((blog) => {
+        submitBlog(blog, "delete", req.user?._id).catch((err) => console.error("IndexNow error:", err))
+      })
+
+      if (req.user) {
+        await logActivity({
+          user: req.user,
+          action: "DELETE",
+          module: "BLOGS",
+          description: `Bulk deleted ${targets.length} blog(s)`,
+          previousData: { blogs: targets.map((blog) => ({ id: blog._id.toString(), title: blog.title, slug: blog.slug })) },
+          req,
+        })
+      }
+
+      await invalidateCache(["blogs", "blogCategories", "blogTopics", "blogBrands"])
+    }
+
+    res.json({
+      message: `${targets.length} blog(s) deleted`,
+      deleted: targets.length,
+      notFound: ids.length - targets.length,
+    })
+  }),
+)
+
+// @desc    Quick edit: change a blog's listing fields without touching its content
+// @route   PATCH /api/blogs/:id/quick-edit
+// @access  Private/Admin
+router.patch(
+  "/:id/quick-edit",
+  protect,
+  admin,
+  asyncHandler(async (req, res) => {
+    ensureModelsInitialized() // Ensure models are registered before populate
+
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      res.status(400)
+      throw new Error("Invalid blog ID format")
+    }
+
+    const blog = await Blog.findById(req.params.id)
+
+    if (!blog) {
+      res.status(404)
+      throw new Error("Blog not found")
+    }
+
+    const body = req.body || {}
+    const has = (field) => Object.prototype.hasOwnProperty.call(body, field)
+    const previous = { title: blog.title, slug: blog.slug, status: blog.status }
+
+    if (has("title")) {
+      const title = String(body.title || "").trim()
+      if (!title) {
+        res.status(400)
+        throw new Error("Title is required")
+      }
+      if (title !== blog.title) {
+        blog.title = title
+        blog.titleAr = await translatePlainTextToArabic(title)
+      }
+    }
+
+    if (has("slug")) {
+      const slug = String(body.slug || "")
+        .trim()
+        .replace(/^\/+|\/+$/g, "")
+      if (!slug) {
+        res.status(400)
+        throw new Error("Slug is required")
+      }
+      if (slug !== blog.slug) {
+        const slugTaken = await Blog.exists({ slug, _id: { $ne: blog._id } })
+        if (slugTaken) {
+          res.status(400)
+          throw new Error("Slug already exists")
+        }
+        blog.slug = slug
+      }
+    }
+
+    if (has("status")) {
+      if (!BLOG_STATUSES.includes(body.status)) {
+        res.status(400)
+        throw new Error("Invalid blog status")
+      }
+      blog.status = body.status
+    }
+
+    if (has("blogCategory")) {
+      if (!body.blogCategory || !mongoose.Types.ObjectId.isValid(body.blogCategory)) {
+        res.status(400)
+        throw new Error("Blog Category is required")
+      }
+      blog.blogCategory = body.blogCategory
+    }
+
+    // Topic and brand are optional, so an empty value clears them.
+    for (const field of ["topic", "brand"]) {
+      if (!has(field)) continue
+      if (body[field] && !mongoose.Types.ObjectId.isValid(body[field])) {
+        res.status(400)
+        throw new Error(`Invalid ${field}`)
+      }
+      blog[field] = body[field] || null
+    }
+
+    if (has("postedBy")) {
+      const postedBy = String(body.postedBy || "").trim()
+      if (!postedBy) {
+        res.status(400)
+        throw new Error("Posted By is required")
+      }
+      if (postedBy !== blog.postedBy) {
+        blog.postedBy = postedBy
+        blog.postedByAr = await translatePlainTextToArabic(postedBy)
+      }
+    }
+
+    if (has("readMinutes")) {
+      const readMinutes = Number(body.readMinutes)
+      if (!Number.isFinite(readMinutes) || readMinutes < 1) {
+        res.status(400)
+        throw new Error("Read minutes must be at least 1")
+      }
+      blog.readMinutes = Math.round(readMinutes)
+    }
+
+    if (has("tags")) {
+      const tags = toTagArray(body.tags)
+      if (tags.join("\n") !== toTagArray(blog.tags).join("\n")) {
+        blog.tags = tags
+        blog.tagsAr = await translateTagListToArabic(tags)
+      }
+    }
+
+    if (has("featured")) blog.featured = Boolean(body.featured)
+    if (has("trending")) blog.trending = Boolean(body.trending)
+
+    const updatedBlog = await blog.save()
+
+    if (updatedBlog.status === "published") {
+      submitBlog(updatedBlog, "update", req.user?._id).catch((err) => console.error("IndexNow error:", err))
+    }
+
+    const populatedBlog = await Blog.findById(updatedBlog._id)
+      .populate("blogCategory", "name nameAr slug")
+      .populate("topic", "name nameAr slug color")
+      .populate("brand", "name nameAr slug logo")
+
+    if (req.user) {
+      await logActivity({
+        user: req.user,
+        action: "UPDATE",
+        module: "BLOGS",
+        description: `Quick edited blog: ${updatedBlog.title}`,
+        targetId: updatedBlog._id.toString(),
+        targetName: updatedBlog.title,
+        previousData: previous,
+        newData: { title: updatedBlog.title, slug: updatedBlog.slug, status: updatedBlog.status },
+        req,
+      })
+    }
+
+    await invalidateCache(["blogs", "blogCategories", "blogTopics", "blogBrands"])
+
+    res.json(populatedBlog)
   }),
 )
 
