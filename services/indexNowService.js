@@ -181,7 +181,8 @@ export const submitProduct = async (product, action, userId = null) => {
 export const submitBlog = async (blog, action, userId = null) => {
   try {
     if (!blog || !blog.slug || blog.status !== "published") return
-    const paths = withLocales(`/blogs/${blog.slug}`)
+    // No locale prefixes: a post lives at /blogs/<slug> and nowhere else.
+    const paths = [normalizePath(`/blogs/${blog.slug}`)]
     await submitUrls(paths, "auto_blog", userId)
   } catch (err) {
     console.error(`[IndexNow] Auto-submit blog failed:`, err)
@@ -272,7 +273,7 @@ export const submitSitemap = async (userId = null) => {
     ]
 
     for (const page of staticPages) {
-      addEntry(page)
+      addEntry(page, page !== "/blogs")
     }
 
     // Products
@@ -313,17 +314,17 @@ export const submitSitemap = async (userId = null) => {
       }
     }
 
-    // Blogs
+    // Blogs -- one URL each, no /ae-en or /ae-ar variants.
     for (const blog of blogs) {
       if (blog.slug) {
-        addEntry(`/blogs/${blog.slug}`)
+        addEntry(`/blogs/${blog.slug}`, false)
       }
     }
 
     // Blog Categories
     for (const blogCategory of blogCategories) {
       if (blogCategory._id) {
-        addEntry(`/blogs?category=${encodeURIComponent(String(blogCategory._id))}`)
+        addEntry(`/blogs?category=${encodeURIComponent(String(blogCategory._id))}`, false)
       }
     }
 

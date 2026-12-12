@@ -140,7 +140,8 @@ const buildSitemapXml = async () => {
     { path: "/contact", priority: "0.8", changefreq: "monthly" },
     { path: "/cart", priority: "0.6", changefreq: "weekly" },
     { path: "/track-order", priority: "0.6", changefreq: "weekly" },
-    { path: "/blogs", priority: "0.8", changefreq: "daily" },
+    // Blogs carry no country/language prefix, so this one is emitted as-is.
+    { path: "/blogs", priority: "0.8", changefreq: "daily", includeLocales: false },
     { path: "/privacy-policy", priority: "0.5", changefreq: "yearly" },
     { path: "/terms-conditions", priority: "0.5", changefreq: "yearly" },
     { path: "/delivery-terms", priority: "0.6", changefreq: "monthly" },
@@ -159,6 +160,7 @@ const buildSitemapXml = async () => {
       lastmod: new Date(),
       changefreq: page.changefreq,
       priority: page.priority,
+      includeLocales: page.includeLocales !== false,
     })
   }
 
@@ -214,6 +216,8 @@ const buildSitemapXml = async () => {
     })
   }
 
+  // One post, one URL. Emitting /ae-en/blogs/x and /ae-ar/blogs/x would be two
+  // sitemap entries for a page that only exists at /blogs/x.
   for (const blog of blogs) {
     if (!blog.slug) continue
     addEntry({
@@ -221,6 +225,7 @@ const buildSitemapXml = async () => {
       lastmod: blog.updatedAt,
       changefreq: "monthly",
       priority: "0.6",
+      includeLocales: false,
     })
   }
 
@@ -231,6 +236,7 @@ const buildSitemapXml = async () => {
       lastmod: blogCategory.updatedAt,
       changefreq: "weekly",
       priority: "0.6",
+      includeLocales: false,
     })
   }
 
