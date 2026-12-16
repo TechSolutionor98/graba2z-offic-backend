@@ -255,9 +255,14 @@ export const submitSitemap = async (userId = null) => {
       "",
       "/shop",
       "/product-category",
+      "/cart",
+      "/bulk-purchase",
+      "/green-friday-promotional",
+      "/backtoschool-acer-professional",
+    ]
+    const generalPages = [
       "/about",
       "/contact",
-      "/cart",
       "/track-order",
       "/blogs",
       "/privacy-policy",
@@ -267,13 +272,15 @@ export const submitSitemap = async (userId = null) => {
       "/cookies-policy",
       "/refund-return",
       "/voucher-terms",
-      "/bulk-purchase",
-      "/green-friday-promotional",
-      "/backtoschool-acer-professional",
+      "/referral-program-terms",
+      "/grabian-points-terms",
     ]
 
     for (const page of staticPages) {
-      addEntry(page, page !== "/blogs")
+      addEntry(page)
+    }
+    for (const page of generalPages) {
+      addEntry(page, false)
     }
 
     // Products
