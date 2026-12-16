@@ -120,18 +120,13 @@ export async function ensureReferralCode(userId) {
  * Shareable link for a code. Built from the public storefront origin so a link created by
  * the API host, the mobile app or an integration is always openable.
  */
-export function buildReferralLink(code, { country = "ae", lang = "en" } = {}) {
+export function buildReferralLink(code, { lang = "en" } = {}) {
   const safeCode = normalizeReferralCode(code)
   if (!safeCode) return ""
 
-  // The country arrives from a query string, so it is matched against the shape a country
-  // prefix actually has rather than trimmed -- anything else would put caller-supplied
-  // text straight into the path of a link the customer is about to share.
-  const requested = String(country || "").toLowerCase()
-  const countryPrefix = /^[a-z]{2}$/.test(requested) ? requested : "ae"
   const langPrefix = String(lang).toLowerCase() === "ar" ? "ar" : "en"
 
-  return `${getSiteOrigin()}/${countryPrefix}-${langPrefix}/register?ref=${encodeURIComponent(safeCode)}`
+  return `${getSiteOrigin()}/ae-${langPrefix}/register?ref=${encodeURIComponent(safeCode)}`
 }
 
 /** The customer a code belongs to, or null. */
@@ -647,7 +642,7 @@ export async function syncOrderReferralForStatus(orderId, newStatus) {
  * Everything the customer's referral panel needs: their link, how their invites are
  * doing, and what they have earned.
  */
-export async function getReferralSummary(userId, { country = "ae", lang = "en" } = {}) {
+export async function getReferralSummary(userId, { lang = "en" } = {}) {
   const code = await ensureReferralCode(userId)
 
   const [referrals, rewards, counts] = await Promise.all([
@@ -690,7 +685,7 @@ export async function getReferralSummary(userId, { country = "ae", lang = "en" }
 
   return {
     code,
-    link: buildReferralLink(code, { country, lang }),
+    link: buildReferralLink(code, { lang }),
     invites,
     rewards: rewards.map(publicReward),
     tier: terms.tier

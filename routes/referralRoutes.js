@@ -124,7 +124,6 @@ router.get(
     }
 
     const summary = await getReferralSummary(req.user._id, {
-      country: req.query.country || "ae",
       lang: req.query.lang || "en",
     })
 
