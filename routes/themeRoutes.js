@@ -12,7 +12,7 @@ const router = express.Router()
 // of them, and any subset of the keys inside them, so they are merged field by
 // field rather than replaced wholesale -- replacing would silently reset every
 // key the client happened not to send.
-const NESTED_SECTIONS = ["brandScale", "logos", "header", "navbar", "footer", "buttons", "page"]
+const NESTED_SECTIONS = ["brandScale", "logos", "header", "navbar", "footer", "buttons", "page", "eventEffects"]
 
 // Never writable from a request body.
 const PROTECTED_FIELDS = new Set(["_id", "updatedBy", "createdAt", "updatedAt", "__v"])

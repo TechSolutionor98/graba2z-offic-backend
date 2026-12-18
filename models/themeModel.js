@@ -1,4 +1,5 @@
 import mongoose from "mongoose"
+import eventEffectsSchema from "./eventEffectsSchema.js"
 
 /**
  * Site theme (appearance) settings.
@@ -222,6 +223,7 @@ const themeSchema = new mongoose.Schema(
 
     // Free-form CSS appended last, for the odd tweak no field covers.
     customCss: { type: String, default: "", maxlength: 20000 },
+    eventEffects: { type: eventEffectsSchema, default: () => ({}) },
 
     updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
   },
