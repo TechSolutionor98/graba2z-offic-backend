@@ -43,7 +43,7 @@ export const BUILT_IN_THEME_PAGES = [
   {
     key: "promotions",
     label: "Promotional landing pages",
-    pattern: "/green-friday-promotional, /backtoschool-acer-professional",
+    pattern: "/green-friday-promotional",
   },
   { key: "payment", label: "Payment result pages", pattern: "/payment/success, /payment/cancel" },
   { key: "country-selector", label: "Country selector", pattern: "/select-country" },

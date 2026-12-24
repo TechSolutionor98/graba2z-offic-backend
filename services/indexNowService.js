@@ -258,7 +258,6 @@ export const submitSitemap = async (userId = null) => {
       "/cart",
       "/bulk-purchase",
       "/green-friday-promotional",
-      "/backtoschool-acer-professional",
     ]
     const generalPages = [
       "/about",

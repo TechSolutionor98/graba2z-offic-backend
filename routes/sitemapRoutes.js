@@ -153,7 +153,6 @@ const buildSitemapXml = async () => {
     { path: "/grabian-points-terms", priority: "0.5", changefreq: "yearly", includeLocales: false },
     { path: "/bulk-purchase", priority: "0.6", changefreq: "monthly" },
     { path: "/green-friday-promotional", priority: "0.7", changefreq: "weekly" },
-    { path: "/backtoschool-acer-professional", priority: "0.7", changefreq: "weekly" },
   ]
 
   for (const page of staticPages) {
