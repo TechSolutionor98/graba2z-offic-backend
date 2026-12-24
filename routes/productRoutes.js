@@ -1401,7 +1401,7 @@ router.get(
         case "relevance":
           // No query to score against, so relevance degrades to newest.
           //
-          // Availability still leads a search: matching items are shown in stock first,
+          // Availability leads a search: matching items are shown in stock first,
           // then out of stock. Relevance orders products within each availability group.
           return relevanceExpr
             ? { _stockRank: 1, _searchRelevance: -1, createdAt: -1, _id: -1 }
