@@ -255,6 +255,12 @@ const userSchema = mongoose.Schema(
       type: Date,
       default: null,
     },
+    // Request IP captured when the account is created. It is diagnostic data,
+    // not a verified location, so the admin table shows it without geolocation.
+    registrationIp: {
+      type: String,
+      default: null,
+    },
   },
   {
     timestamps: true,

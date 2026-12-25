@@ -70,7 +70,7 @@ export const superAdmin = (req, res, next) => {
  * Helper function to get real IP address from request
  * @param {Object} req - Express request object
  */
-const getClientIp = (req) => {
+export const getClientIp = (req) => {
   if (!req) return "unknown"
   
   // Check various headers for IP address (in order of reliability)

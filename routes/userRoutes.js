@@ -1,5 +1,6 @@
 import express from "express"
 import asyncHandler from "express-async-handler"
+import { getClientIp } from "../middleware/permissionMiddleware.js"
 import bcrypt from "bcryptjs"
 import User from "../models/userModel.js"
 import PendingRegistration from "../models/pendingRegistrationModel.js"
@@ -130,6 +131,7 @@ router.post(
           registrationSource: resolvedSource,
           registrationPlatform: resolvedSource === "app" ? resolvedPlatform : null,
           referralCode: String(referralCode || req.headers["x-referral-code"] || "").trim(),
+          registrationIp: getClientIp(req),
         },
         $inc: { sendCount: 1 },
       },
@@ -208,6 +210,7 @@ router.post(
         registrationSource: pending.registrationSource,
         registrationPlatform: pending.registrationPlatform,
         appRegisteredAt: pending.registrationSource === "app" ? new Date() : null,
+        registrationIp: pending.registrationIp || getClientIp(req),
       })
       await User.updateOne({ _id: user._id }, { $set: { password: pending.passwordHash } })
 
@@ -597,6 +600,7 @@ router.post(
       password: randomPassword,
       isEmailVerified: true,
       phone: phone || "",
+      registrationIp: getClientIp(req),
       address: address ? {
         street: address.address || "",
         city: address.city || "",

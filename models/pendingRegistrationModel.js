@@ -67,6 +67,10 @@ const pendingRegistrationSchema = mongoose.Schema(
       type: String,
       default: null,
     },
+    registrationIp: {
+      type: String,
+      default: null,
+    },
     // The invite this person arrived on, redeemed only once the account is real.
     referralCode: {
       type: String,

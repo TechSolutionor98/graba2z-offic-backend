@@ -140,6 +140,7 @@ app.use(cors({
 app.options("*", (req, res) => {
   res.header("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS");
   res.header("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, Origin, X-SEO-Unlock-Token, X-SEO-Settings-Unlock");
+  res.header("Permissions-Policy", "geolocation=(self)");
   res.send();
 });
 
