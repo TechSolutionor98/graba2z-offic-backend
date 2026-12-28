@@ -31,6 +31,7 @@ const userSchema = mongoose.Schema(
       // Granular permissions for each admin section
       dashboard: { type: Boolean, default: false },
       products: { type: Boolean, default: false },
+      inventory: { type: Boolean, default: false },
       categories: { type: Boolean, default: false },
       subcategories: { type: Boolean, default: false },
       brands: { type: Boolean, default: false },

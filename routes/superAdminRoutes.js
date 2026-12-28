@@ -646,6 +646,7 @@ router.get(
       { key: "fullAccess", label: "Full Access", description: "Complete access to all admin features" },
       { key: "dashboard", label: "Dashboard", description: "View admin dashboard" },
       { key: "products", label: "Products", description: "Manage products" },
+      { key: "inventory", label: "Inventory & Stock", description: "View store stats and create product labels" },
       { key: "categories", label: "Categories", description: "Manage categories" },
       { key: "subcategories", label: "Sub Categories", description: "Manage sub categories" },
       { key: "brands", label: "Brands", description: "Manage brands" },

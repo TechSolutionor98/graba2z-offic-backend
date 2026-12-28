@@ -22,6 +22,7 @@
 const ADMIN_MODULE_SCOPES = {
   // Catalogue
   "/api/products": "products",
+  "/api/products/admin/inventory": "inventory",
   "/api/product-system-options": "products",
   "/api/product-payment-methods": "products",
   "/api/price-adjustment": "stockAdjustment",
