@@ -55,6 +55,31 @@ router.get(
   }),
 )
 
+// @desc    Active redirects for the edge middleware (Public)
+// @route   GET /api/redirects/public
+// @access  Public
+// The Vercel edge middleware fetches this list every few minutes so an
+// admin-added redirect answers with a real 301 from the edge instead of the
+// old client-side JS redirect. Only the three fields the middleware needs
+// leave the database -- no created-by emails, no descriptions.
+router.get(
+  "/public",
+  asyncHandler(async (req, res) => {
+    const rows = await Redirect.find({ status: "Active" })
+      .select("redirectFrom redirectTo redirectType -_id")
+      .lean()
+
+    res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300")
+    res.json(
+      rows.map((r) => ({
+        from: r.redirectFrom,
+        to: r.redirectTo,
+        type: r.redirectType,
+      })),
+    )
+  }),
+)
+
 // @desc    Get all redirects (Admin only)
 // @route   GET /api/redirects
 // @access  Private/Admin
