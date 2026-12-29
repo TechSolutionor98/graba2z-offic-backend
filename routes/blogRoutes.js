@@ -1,4 +1,6 @@
 import express from "express"
+import jwt from "jsonwebtoken"
+import User from "../models/userModel.js"
 import asyncHandler from "express-async-handler"
 import mongoose from "mongoose"
 import Blog from "../models/blogModel.js"
@@ -283,14 +285,36 @@ router.get(
 
 // @desc    Get blog by slug
 // @route   GET /api/blogs/slug/:slug
-// @access  Public
+// @access  Public (drafts only with a valid admin token + ?preview=1)
+// The admin editor loads a draft through this same URL, so the status filter
+// is skipped only when the request carries ?preview=1 AND a valid admin JWT.
+// Everyone else -- crawlers, shared links, curious visitors -- only ever sees
+// published posts.
 router.get(
   "/slug/:slug",
   asyncHandler(async (req, res) => {
     ensureModelsInitialized() // Ensure models are registered before populate
-    
+
+    const query = { slug: req.params.slug }
+
+    if (req.query.preview === "1" && req.headers.authorization) {
+      const token = req.headers.authorization.replace("Bearer ", "")
+      try {
+        const decoded = jwt.verify(token, process.env.JWT_SECRET)
+        const user = await User.findById(decoded.id).select("role isAdmin isSuperAdmin")
+        const isStaff = user && (user.isAdmin || user.isSuperAdmin || ["admin", "superadmin"].includes(user.role))
+        if (isStaff) {
+          req.isAdminPreview = true
+        }
+      } catch (_) {
+        // invalid token: public view
+      }
+    }
+
+    if (!req.isAdminPreview) query.status = "published"
+
     const blog = await Blog.findOneAndUpdate(
-      { slug: req.params.slug },
+      query,
       { $inc: { views: 1 } },
       { new: true },
     )
