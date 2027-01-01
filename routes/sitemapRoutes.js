@@ -49,6 +49,37 @@ const createRouteSlug = (value = "") => {
     .replace(/^-+|-+$/g, "")
 }
 
+// Paths that must never appear in the sitemap.
+//
+// These are the flattened-name subcategory slugs ("electronics-&-home-home-
+// appliances-irons-garment-steamers-dry-irons"). They are not real pages: the
+// subcategory now lives at the short path (/product-category/electronics-home/
+// dry-irons), and the long form was only ever produced by an older build of
+// buildSubcategoryPath that joined the whole ancestor chain into one segment.
+// Left in, they stay in the index forever as duplicates of the real pages, so
+// they are dropped here regardless of what the database still holds.
+const EXCLUDED_PATHS = new Set([
+  "/product-category/electronics-home/electronics-&-home-home-appliances-irons-garment-steamers-dry-irons",
+  "/product-category/electronics-home/electronics-&-home-home-appliances-irons-garment-steamers-garment-fabric-steamers",
+  "/product-category/electronics-home/electronics-&-home-home-appliances-irons-garment-steamers-steam-irons",
+  "/product-category/electronics-home/electronics-&-home-home-appliances-water-dispensers-purifiers-gravity-countertop-purifiers",
+  "/product-category/electronics-home/electronics-&-home-home-appliances-water-dispensers-purifiers-hot-cold-water-dispensers",
+  "/product-category/electronics-home/electronics-&-home-home-appliances-water-dispensers-purifiers-uv-ro-water-purifiers",
+  "/product-category/electronics-home/electronics-&-home-personal-care-oral-care-appliances-electric-toothbrushes",
+  "/product-category/electronics-home/electronics-&-home-personal-care-oral-care-appliances-oral-irrigators",
+  "/product-category/electronics-home/electronics-&-home-personal-care-oral-care-appliances-water-flossers",
+  "/product-category/electronics-home/electronics-&-home-personal-care-shavers-trimmers-shavers",
+  "/product-category/electronics-home/electronics-&-home-personal-care-shavers-trimmers-trimmers",
+])
+
+const isExcludedPath = (path = "") => {
+  const normalized = normalizePath(path)
+  if (EXCLUDED_PATHS.has(normalized)) return true
+  // The same slug can arrive with a locale prefix already attached.
+  const bare = normalized.replace(/^\/ae-(en|ar)(?=\/)/, "")
+  return EXCLUDED_PATHS.has(bare)
+}
+
 const withLocales = (path = "") => {
   const normalizedPath = normalizePath(path)
   return localePrefixes.map((prefix) => `${prefix}${normalizedPath}`)
@@ -121,6 +152,7 @@ const buildSitemapXml = async () => {
 
   const emitted = new Set()
   const addEntry = ({ path, lastmod, changefreq = "weekly", priority = "0.6", includeLocales = true }) => {
+    if (isExcludedPath(path)) return
     const localizedPaths = includeLocales ? withLocales(path) : [normalizePath(path)]
 
     for (const localizedPath of localizedPaths) {
