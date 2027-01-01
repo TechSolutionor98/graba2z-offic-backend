@@ -762,31 +762,8 @@ router.get(
       .populate("loyaltyType", "name color description earnMultiplier customEarnPointsPerAed isDefault")
 
     if (user) {
-      // Auto-migrate legacy address to addresses array if addresses array is empty
-      if (
-        (!user.addresses || user.addresses.length === 0) &&
-        user.address &&
-        (user.address.street || user.address.city)
-      ) {
-        const street = (user.address.street || "").trim()
-        const city = (user.address.city || "").trim()
-        const phone = (user.phone || "").trim()
-
-        if (street && city) {
-          const migratedAddress = {
-            name: "Default Address",
-            phone: phone || "0500000000",
-            address: street,
-            city: city,
-            state: user.address.state || "",
-            zipCode: user.address.zipCode || "",
-            isDefault: true,
-          }
-          user.addresses.push(migratedAddress)
-          await user.save()
-        }
-      }
-
+      // Saved addresses are user-owned only. The legacy single-address field is
+      // never re-created here, so a list the user emptied stays empty.
       res.json({
         _id: user._id,
         name: user.name,
@@ -942,30 +919,8 @@ router.get(
   asyncHandler(async (req, res) => {
     const user = await User.findById(req.user._id)
     if (user) {
-      // Auto-migrate legacy address to addresses array if addresses array is empty
-      if (
-        (!user.addresses || user.addresses.length === 0) &&
-        user.address &&
-        (user.address.street || user.address.city)
-      ) {
-        const street = (user.address.street || "").trim()
-        const city = (user.address.city || "").trim()
-        const phone = (user.phone || "").trim()
-
-        if (street && city) {
-          const migratedAddress = {
-            name: "Default Address",
-            phone: phone || "0500000000",
-            address: street,
-            city: city,
-            state: user.address.state || "",
-            zipCode: user.address.zipCode || "",
-            isDefault: true,
-          }
-          user.addresses.push(migratedAddress)
-          await user.save()
-        }
-      }
+      // Return exactly what the user saved. No legacy address is re-derived,
+      // so deleting every address leaves the list empty across refreshes.
       res.json(user.addresses || [])
     } else {
       res.status(404)
@@ -1075,6 +1030,12 @@ router.delete(
 
       if (user.addresses.length > 0 && !user.addresses.some((addr) => addr.isDefault)) {
         user.addresses[0].isDefault = true
+      }
+
+      // Clear the legacy address too when the last saved address goes away,
+      // so checkout/profile can never surface a deleted address.
+      if (user.addresses.length === 0) {
+        user.address = undefined
       }
 
       await user.save()

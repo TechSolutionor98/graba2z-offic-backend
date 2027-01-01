@@ -136,6 +136,8 @@ const EXCLUDED_PATHS = new Set([
   "/product-category/accessories/computer-accessories/keyboards/combo-keyboard-mouse",
   "/product-category/accessories/computer-accessories/keyboards/combo-keyboard-mouse/combo-keyboard-mouse-wired",
   "/product-category/accessories/computer-accessories/keyboards/combo-keyboard-mouse/combo-keyboard-mouse-wireless",
+  "/backtoschool-acer-gaming",
+  "/backtoschool-acer-professional",
 ])
 
 const isExcludedPath = (path = "") => {
